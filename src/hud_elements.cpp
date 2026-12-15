@@ -373,7 +373,8 @@ void HudElements::cpu_stats(){
                     HUDElements.TextColored(HUDElements.colors.text, "°C");
         }
 
-        if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_cpu_mhz]){
+        if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_cpu_mhz] &&
+            cpuStats.GetCPUDataTotal().cpu_mhz > 0){
             ImguiNextColumnOrNewRow();
             right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", cpuStats.GetCPUDataTotal().cpu_mhz);
             ImGui::SameLine(0, 1.0f);
@@ -494,7 +495,7 @@ void HudElements::core_load(){
                 HUDElements.TextColored(HUDElements.colors.text, "%%");
                 ImguiNextColumnOrNewRow();
             }
-            if (cpuData.mhz >= 0) {
+            if (cpuData.mhz > 0) {
                 right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", cpuData.mhz);
                 ImGui::SameLine(0, 1.0f);
                 ImGui::PushFont(HUDElements.sw_stats->font_small);
@@ -556,17 +557,29 @@ void HudElements::vram(){
 
                 if (gpu->metrics.sys_vram_used >= 0) {
                     ImguiNextColumnOrNewRow();
-                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used);
+#ifdef __APPLE__
+                    char usage[32] {};
                     if (gpu->metrics.memoryTotal >= 0) {
-                        ImGui::SameLine(0, 1.0f);
-                        HUDElements.TextColored(HUDElements.colors.text, "/%.1f", gpu->metrics.memoryTotal);
+                        snprintf(usage, sizeof(usage), "%.1f/%.1f GiB",
+                                 gpu->metrics.sys_vram_used, gpu->metrics.memoryTotal);
+                    } else {
+                        snprintf(usage, sizeof(usage), "%.1f GiB",
+                                 gpu->metrics.sys_vram_used);
                     }
+                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", usage);
+#else
+                    // Add gtt_used to vram usage for APUs
+                    if (gpu->is_apu())
+                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used + gpu->metrics.gtt_used);
+                    else
+                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used);
                     if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
                         ImGui::SameLine(0,1.0f);
                         ImGui::PushFont(HUDElements.sw_stats->font_small);
                         HUDElements.TextColored(HUDElements.colors.text, "GiB");
                         ImGui::PopFont();
                     }
+#endif
                 }
 
                 if (gpu->metrics.memory_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]) {
@@ -583,12 +596,37 @@ void HudElements::vram(){
                 }
 
                 if (gpu->metrics.MemClock >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock]){
+#ifdef __APPLE__
+                    if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
+                        ImGui::TableNextRow();
+                        ImGui::TableSetColumnIndex(0);
+                        HUDElements.TextColored(HUDElements.colors.vram, "Mem clock");
+                        if (ImGui::TableGetColumnCount() > 1) {
+                            ImGui::TableSetColumnIndex(1);
+                            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", gpu->metrics.MemClock);
+                            ImGui::SameLine(0, 1.0f);
+                            ImGui::PushFont(HUDElements.sw_stats->font_small);
+                            HUDElements.TextColored(HUDElements.colors.text, "MHz");
+                            ImGui::PopFont();
+                        } else {
+                            HUDElements.TextColored(HUDElements.colors.text, "%i MHz", gpu->metrics.MemClock);
+                        }
+                    } else {
+                        ImguiNextColumnOrNewRow();
+                        right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", gpu->metrics.MemClock);
+                        ImGui::SameLine(0, 1.0f);
+                        ImGui::PushFont(HUDElements.sw_stats->font_small);
+                        HUDElements.TextColored(HUDElements.colors.text, "MHz");
+                        ImGui::PopFont();
+                    }
+#else
                     ImguiNextColumnOrNewRow();
                     right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", gpu->metrics.MemClock);
                     ImGui::SameLine(0, 1.0f);
                     ImGui::PushFont(HUDElements.sw_stats->font_small);
                     HUDElements.TextColored(HUDElements.colors.text, "MHz");
                     ImGui::PopFont();
+#endif
                 }
                 if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
                     ImGui::TableNextRow();

@@ -122,6 +122,9 @@ bool CPUStats::Init()
         m_cpuData[i].cpu_id = static_cast<int>(i);
         m_cpuData[i].label = "CPU";
         m_cpuData[i].temp = -1;
+        // Public Mach CPU-load samples contain utilization counters only.
+        // Keep live frequency unavailable instead of presenting the nominal
+        // hw.cpufrequency value as a dynamic per-core reading.
         m_cpuData[i].mhz = -1;
         m_cpuData[i].cpu_mhz = -1;
     }
