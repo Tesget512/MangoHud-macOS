@@ -558,15 +558,9 @@ void HudElements::vram(){
                 if (gpu->metrics.sys_vram_used >= 0) {
                     ImguiNextColumnOrNewRow();
 #ifdef __APPLE__
-                    char usage[32] {};
-                    if (gpu->metrics.memoryTotal >= 0) {
-                        snprintf(usage, sizeof(usage), "%.1f/%.1f GiB",
-                                 gpu->metrics.sys_vram_used, gpu->metrics.memoryTotal);
-                    } else {
-                        snprintf(usage, sizeof(usage), "%.1f GiB",
-                                 gpu->metrics.sys_vram_used);
-                    }
-                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%s", usage);
+                    // Keep the narrow value column readable; the total can be inferred from the GPU telemetry.
+                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width,
+                                       "%.1f GiB", gpu->metrics.sys_vram_used);
 #else
                     // Add gtt_used to vram usage for APUs
                     if (gpu->is_apu())
