@@ -35,18 +35,22 @@ constexpr MangoHudKeySym XK_F1 = 0xffbe;
 
 std::mutex state_mutex;
 std::set<MangoHudKeySym> pressed_keys;
-std::once_flag install_once;
 std::atomic<bool> monitor_installed {false};
+std::atomic<bool> install_scheduled {false};
 id local_monitor = nil;
 
-// AppKit keyCode values are physical ANSI keyboard positions. Mapping these
-// to XKB keysyms preserves the existing MangoHud config syntax on US layouts.
+// AppKit reports physical key positions. Mapping those positions preserves the
+// existing XKB-style shortcut configuration on the supported ANSI layout.
 MangoHudKeySym keycode_to_keysym(unsigned short code) {
     switch (code) {
-    case 56: return XK_SHIFT_L; case 60: return XK_SHIFT_R;
-    case 59: return XK_CONTROL_L; case 62: return XK_CONTROL_R;
-    case 58: return XK_ALT_L; case 61: return XK_ALT_R;
-    case 55: return XK_SUPER_L; case 54: return XK_SUPER_R;
+    case 56: return XK_SHIFT_L;
+    case 60: return XK_SHIFT_R;
+    case 59: return XK_CONTROL_L;
+    case 62: return XK_CONTROL_R;
+    case 58: return XK_ALT_L;
+    case 61: return XK_ALT_R;
+    case 55: return XK_SUPER_L;
+    case 54: return XK_SUPER_R;
     case 57: return XK_CAPS_LOCK;
     case 0: return 'a'; case 1: return 's'; case 2: return 'd'; case 3: return 'f';
     case 4: return 'h'; case 5: return 'g'; case 6: return 'z'; case 7: return 'x';
@@ -98,17 +102,19 @@ void set_key(MangoHudKeySym key, bool down) {
         pressed_keys.erase(key);
 }
 
-void install_local_monitor() {
-    if (!NSThread.isMainThread) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            install_local_monitor();
-        });
+void clear_pressed_keys()
+{
+    std::lock_guard<std::mutex> lock(state_mutex);
+    pressed_keys.clear();
+}
+
+void install_local_monitor()
+{
+    if (monitor_installed.load(std::memory_order_acquire))
         return;
-    }
 
     // Do not create NSApplication or a run loop on behalf of an injected
-    // Vulkan layer. If the host has no AppKit application, shortcuts degrade
-    // safely to disabled.
+    // Vulkan layer. A later probe retries after the host initializes AppKit.
     if (NSApp == nil || NSApp.isRunning == NO)
         return;
 
@@ -136,6 +142,36 @@ void install_local_monitor() {
         return event;
     }];
     monitor_installed.store(local_monitor != nil, std::memory_order_release);
+    if (monitor_installed.load(std::memory_order_acquire)) {
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSApplicationDidResignActiveNotification
+                        object:NSApp
+                         queue:[NSOperationQueue mainQueue]
+                    usingBlock:^(__unused NSNotification *notification) {
+                        clear_pressed_keys();
+                    }];
+    }
+}
+
+void schedule_local_monitor_install()
+{
+    if (monitor_installed.load(std::memory_order_acquire) ||
+        install_scheduled.exchange(true, std::memory_order_acq_rel))
+        return;
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        install_local_monitor();
+        install_scheduled.store(false, std::memory_order_release);
+        if (!monitor_installed.load(std::memory_order_acquire)) {
+            // The layer can be queried before Wine creates its AppKit app.
+            // Retry at a low rate instead of permanently failing via call_once
+            // or posting one main-queue block per rendered frame.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
+                           dispatch_get_main_queue(), ^{
+                schedule_local_monitor_install();
+            });
+        }
+    });
 }
 
 } // namespace
@@ -144,11 +180,7 @@ bool macos_keys_are_pressed(const std::vector<MangoHudKeySym>& keys) {
     if (keys.empty())
         return false;
 
-    std::call_once(install_once, [] {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            install_local_monitor();
-        });
-    });
+    schedule_local_monitor_install();
 
     if (!monitor_installed.load(std::memory_order_acquire))
         return false;

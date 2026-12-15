@@ -1,5 +1,3 @@
-glslang = find_program('glslang', 'glslangValidator')
-
 if get_option('dynamic_string_tokens')
   ld_prefix = get_option('prefix') + '/\$LIB/'
 else
@@ -33,12 +31,25 @@ overlay_shaders = [
   'overlay.vert',
 ]
 overlay_spv = []
-foreach s : ['overlay.frag', 'overlay.vert']
-  overlay_spv += custom_target(
-    s + '.spv.h', input : s, output : s + '.spv.h',
-    depend_files : files('../mangohud-next/client/colors.glsl'),
-    command : [glslang, '-V', '-x', '-o', '@OUTPUT@', '@INPUT@'])
-endforeach
+macos_shader_inc = []
+if is_macos
+  # macOS build hosts may not have a redistributable glslang binary. Keep the
+  # checked-in SPIR-V headers in sync with the source shaders; Linux continues
+  # generating them from GLSL as before.
+  overlay_spv = files(
+    'macos-shaders/overlay.frag.spv.h',
+    'macos-shaders/overlay.vert.spv.h',
+  )
+  macos_shader_inc = include_directories('macos-shaders')
+else
+  glslang = find_program('glslang', 'glslangValidator')
+  foreach s : ['overlay.frag', 'overlay.vert']
+    overlay_spv += custom_target(
+      s + '.spv.h', input : s, output : s + '.spv.h',
+      depend_files : files('../mangohud-next/client/colors.glsl'),
+      command : [glslang, '-V', '-x', '-o', '@OUTPUT@', '@INPUT@'])
+  endforeach
+endif
 
 util_files = files(
   'mesa/util/os_socket.c',
@@ -246,7 +257,7 @@ mangohud_static_lib = static_library(
     implot_dep,
     mangohud_version_dep,
     macos_frameworks],
-  include_directories : [inc_common, next_client_inc],
+  include_directories : [inc_common, next_client_inc, macos_shader_inc],
   link_args : link_args,
   link_with: mangohud_legacy_gpu_wrapper,
   install_dir : libdir_mangohud,

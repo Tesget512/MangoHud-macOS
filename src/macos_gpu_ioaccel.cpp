@@ -41,6 +41,9 @@ bool number(CFDictionaryRef dict, const char* key, double& out)
 
 bool pci_id(io_registry_entry_t service, const char* key, uint32_t& value)
 {
+    // IOAccelerator is a display-class service below its PCI device in the
+    // service plane. Walk upward so the match uses the same vendor/device
+    // identifiers exposed by VkPhysicalDeviceProperties.
     io_registry_entry_t entry = 0;
     if (IORegistryEntryGetParentEntry(service, kIOServicePlane, &entry) != KERN_SUCCESS)
         return false;
@@ -79,6 +82,8 @@ bool pci_id(io_registry_entry_t service, const char* key, uint32_t& value)
 
 bool copy_metrics_for(uint32_t vendor, uint32_t device, gpu_metrics& metrics)
 {
+    // MangoHud treats negative values as unavailable and omits those rows.
+    // Do not turn missing driver keys into zero-valued hardware telemetry.
     metrics.load = -1;
     metrics.temp = -1;
     metrics.sys_vram_used = -1.0f;
@@ -137,6 +142,10 @@ bool copy_metrics_for(uint32_t vendor, uint32_t device, gpu_metrics& metrics)
             metrics.memoryTotal = static_cast<float>(std::max(0.0, total) / (1024.0 * 1024.0 * 1024.0));
         else if (have_used && have_free)
             metrics.memoryTotal = static_cast<float>(std::max(0.0, used + free) / (1024.0 * 1024.0 * 1024.0));
+        // PCI IDs identify a model, not an individual board. If a host has
+        // multiple identical adapters, this registry interface cannot
+        // disambiguate them; the first matching service is the best available
+        // association until Vulkan exposes a stable registry-path mapping.
         matched = true;
         break;
     }

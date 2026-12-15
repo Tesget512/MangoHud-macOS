@@ -1,5 +1,8 @@
 build
 builddir
+build-macos/
+.venv-macos-build/
+.DS_Store
 __pycache__
 .vscode
 MangoHud*.tar.*

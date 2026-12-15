@@ -64,6 +64,8 @@ float busy_percent(const std::array<uint64_t, CPU_STATE_MAX>& now,
         const uint64_t delta = static_cast<uint32_t>(now[state]) -
                                static_cast<uint32_t>(before[state]);
         total += delta;
+        // Aggregate all logical CPUs for the total; per-core percentages use
+        // the same interval and counters independently.
         if (state == CPU_STATE_IDLE)
             idle += delta;
     }
@@ -227,6 +229,9 @@ void update_meminfo()
     }
 
     const uint64_t page_size = static_cast<uint64_t>(vm_page_size);
+    // Count free and readily reclaimable pages as available, matching the
+    // pressure-oriented macOS memory view rather than labeling cached pages
+    // as permanently occupied application memory.
     const uint64_t reclaimable_pages =
         static_cast<uint64_t>(stats.free_count) +
         static_cast<uint64_t>(stats.inactive_count) +
