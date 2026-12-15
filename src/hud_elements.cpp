@@ -557,11 +557,6 @@ void HudElements::vram(){
 
                 if (gpu->metrics.sys_vram_used >= 0) {
                     ImguiNextColumnOrNewRow();
-#ifdef __APPLE__
-                    // Keep the narrow value column readable; the total can be inferred from the GPU telemetry.
-                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width,
-                                       "%.1f GiB", gpu->metrics.sys_vram_used);
-#else
                     // Add gtt_used to vram usage for APUs
                     if (gpu->is_apu())
                         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used + gpu->metrics.gtt_used);
@@ -573,7 +568,6 @@ void HudElements::vram(){
                         HUDElements.TextColored(HUDElements.colors.text, "GiB");
                         ImGui::PopFont();
                     }
-#endif
                 }
 
                 if (gpu->metrics.memory_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]) {
