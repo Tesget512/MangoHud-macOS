@@ -2,6 +2,26 @@
 
 A Vulkan and OpenGL overlay for monitoring FPS, temperatures, CPU/GPU load and more.
 
+> **macOS port:** This repository is based on and thanks
+> [flightlessmango/MangoHud](https://github.com/flightlessmango/MangoHud)
+> (MIT). The `master` branch stays aligned with upstream; the `macos` branch
+> carries the macOS x86_64 pure Vulkan Explicit Layer port, with no Metal
+> linkage. It supports AccelVK/Wine and native macOS Vulkan applications,
+> including MoltenVK applications. See [macOS installation and build
+> instructions](README-macOS.md) and [Vulmet](https://github.com/Tesget512/Vulmet)
+> for launcher integration.
+>
+> Quick start after extracting the release archive:
+>
+> ```sh
+> export VK_ADD_LAYER_PATH="/path/to/explicit_layer.d${VK_ADD_LAYER_PATH:+:$VK_ADD_LAYER_PATH}"
+> export MANGOHUD=1
+> export MANGOHUD_CONFIG="horizontal=1,position=top-left,fps=1,frametime=1,gpu_stats=1"
+> ```
+>
+> The upstream MangoHud README follows below for its original installation,
+> configuration, and platform documentation.
+
 ![Example gif showing a standard performance readout with frametimes](assets/overlay_example.gif)
 
 ---
