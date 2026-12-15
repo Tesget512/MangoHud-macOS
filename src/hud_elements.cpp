@@ -176,7 +176,7 @@ void HudElements::gpu_stats(){
 
             ImguiNextColumnOrNewRow();
             auto text_color = HUDElements.colors.text;
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_load_change]){
+            if (gpu->metrics.load >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_load_change]){
                 struct LOAD_DATA gpu_data = {
                     HUDElements.colors.gpu_load_low,
                     HUDElements.colors.gpu_load_med,
@@ -190,7 +190,7 @@ void HudElements::gpu_stats(){
                 ImGui::SameLine(0, 1.0f);
                 HUDElements.TextColored(load_color,"%%");
             }
-            else {
+            else if (gpu->metrics.load >= 0) {
                 right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.load);
                 ImGui::SameLine(0, 1.0f);
                 HUDElements.TextColored(text_color,"%%");
@@ -198,7 +198,7 @@ void HudElements::gpu_stats(){
                 // ImGui::Text("%s", "%");
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp]){
+            if (gpu->metrics.temp >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp]){
                 ImguiNextColumnOrNewRow();
                 if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_temp_fahrenheit])
                     right_aligned_text(text_color, HUDElements.ralign_width, "%i", HUDElements.convert_to_fahrenheit(gpu->metrics.temp));
@@ -247,7 +247,7 @@ void HudElements::gpu_stats(){
                 ImGui::PopFont();
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock]){
+            if (gpu->metrics.CoreClock >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock]){
                 ImguiNextColumnOrNewRow();
                 right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.CoreClock);
                 ImGui::SameLine(0, 1.0f);
@@ -256,7 +256,7 @@ void HudElements::gpu_stats(){
                 ImGui::PopFont();
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_power]) {
+            if (gpu->metrics.powerUsage >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_power]) {
                 ImguiNextColumnOrNewRow();
                 char str[16];
                 snprintf(str, sizeof(str), "%.1f", gpu->metrics.powerUsage);
@@ -494,17 +494,19 @@ void HudElements::core_load(){
                 HUDElements.TextColored(HUDElements.colors.text, "%%");
                 ImguiNextColumnOrNewRow();
             }
-            right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", cpuData.mhz);
-            ImGui::SameLine(0, 1.0f);
-            ImGui::PushFont(HUDElements.sw_stats->font_small);
-            HUDElements.TextColored(HUDElements.colors.text, "MHz");
-            ImGui::PopFont();
+            if (cpuData.mhz >= 0) {
+                right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", cpuData.mhz);
+                ImGui::SameLine(0, 1.0f);
+                ImGui::PushFont(HUDElements.sw_stats->font_small);
+                HUDElements.TextColored(HUDElements.colors.text, "MHz");
+                ImGui::PopFont();
+            }
         }
     }
 }
 
 void HudElements::io_stats(){
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_io_read] || HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_io_write]){
         ImguiNextColumnFirstItem();
         if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_io_read] && !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_io_write])
@@ -552,17 +554,19 @@ void HudElements::vram(){
 
                 HUDElements.TextColored(HUDElements.colors.vram, gpu->vram_text().c_str());
 
-                ImguiNextColumnOrNewRow();
-                // Add gtt_used to vram usage for APUs
-                if (gpu->is_apu())
-                    right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used + gpu->metrics.gtt_used);
-                else
+                if (gpu->metrics.sys_vram_used >= 0) {
+                    ImguiNextColumnOrNewRow();
                     right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", gpu->metrics.sys_vram_used);
-                if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
-                    ImGui::SameLine(0,1.0f);
-                    ImGui::PushFont(HUDElements.sw_stats->font_small);
-                    HUDElements.TextColored(HUDElements.colors.text, "GiB");
-                    ImGui::PopFont();
+                    if (gpu->metrics.memoryTotal >= 0) {
+                        ImGui::SameLine(0, 1.0f);
+                        HUDElements.TextColored(HUDElements.colors.text, "/%.1f", gpu->metrics.memoryTotal);
+                    }
+                    if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_hud_compact]){
+                        ImGui::SameLine(0,1.0f);
+                        ImGui::PushFont(HUDElements.sw_stats->font_small);
+                        HUDElements.TextColored(HUDElements.colors.text, "GiB");
+                        ImGui::PopFont();
+                    }
                 }
 
                 if (gpu->metrics.memory_temp > -1 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]) {
@@ -578,7 +582,7 @@ void HudElements::vram(){
                         HUDElements.TextColored(HUDElements.colors.text, "°C");
                 }
 
-                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock]){
+                if (gpu->metrics.MemClock >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock]){
                     ImguiNextColumnOrNewRow();
                     right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%i", gpu->metrics.MemClock);
                     ImGui::SameLine(0, 1.0f);
@@ -657,7 +661,7 @@ void HudElements::proc_vram() {
 }
 
 void HudElements::ram(){
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] ||
         (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp] && mem_temp > -1)) {
         ImguiNextColumnFirstItem();
@@ -675,6 +679,7 @@ void HudElements::ram(){
         }
     }
 
+#if defined(__linux__)
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram] && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_swap]){
         ImguiNextColumnOrNewRow();
         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", swapused);
@@ -683,6 +688,7 @@ void HudElements::ram(){
         HUDElements.TextColored(HUDElements.colors.text, "GiB");
         ImGui::PopFont();
     }
+#endif
 
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_ram_temp] && mem_temp > -1) {
         ImguiNextColumnOrNewRow();
@@ -703,7 +709,7 @@ void HudElements::ram(){
 
 void HudElements::procmem()
 {
-#ifdef __linux__
+#if defined(__linux__) || defined(__APPLE__)
     const char* unit = nullptr;
 
     if (!HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem])
@@ -718,6 +724,7 @@ void HudElements::procmem()
     HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
     ImGui::PopFont();
 
+#if defined(__linux__)
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem_shared]) {
         ImguiNextColumnOrNewRow();
         right_aligned_text(HUDElements.colors.text, HUDElements.ralign_width, "%.1f", format_units(proc_mem_shared, unit));
@@ -726,6 +733,7 @@ void HudElements::procmem()
         HUDElements.TextColored(HUDElements.colors.text, "%s", unit);
         ImGui::PopFont();
     }
+#endif
 
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_procmem_virt]) {
         ImguiNextColumnOrNewRow();
@@ -1005,9 +1013,9 @@ void HudElements::frame_timing(){
                 ImGui::Text("Thermal throttling");
             }
         }
+#endif
         ImGui::PopFont();
         ImGui::PopStyleColor();
-#endif
     }
 }
 

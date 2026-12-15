@@ -8,6 +8,11 @@ project('MangoHud',
 
 cc = meson.get_compiler('c')
 cpp = meson.get_compiler('cpp')
+is_macos = host_machine.system() == 'darwin'
+
+if is_macos
+  add_languages('objcpp', native: false, required: true)
+endif
 
 add_global_arguments('-DFMT_CONSTEVAL=', language: 'cpp')
 
@@ -187,7 +192,13 @@ endif
 vkh_sp = subproject('vulkan-headers')
 vk_api_xml = vkh_sp.get_variable('vulkan_api_xml')
 vulkan_headers_dep = vkh_sp.get_variable('vulkan_headers_dep')
-vulkan_lib = cc.find_library('vulkan', required: true)
+if is_macos
+  # A Vulkan layer receives all entry points from the loader's dispatch chain.
+  # Linking a loader here would add a non-system runtime dependency to the layer.
+  vulkan_lib = null_dep
+else
+  vulkan_lib = cc.find_library('vulkan', required: true)
+endif
 vulkan_dep = declare_dependency(
   dependencies: [vulkan_headers_dep, vulkan_lib]
 )
@@ -243,7 +254,7 @@ imgui_options = [
   'dx11=disabled',
   'dx12=disabled',
   'metal=disabled',
-  'opengl=enabled',
+  'opengl=disabled',
   'vulkan=enabled',
   'glfw=disabled',
   'sdl2=disabled',
@@ -267,7 +278,7 @@ endif
 
 if get_option('mangoapp')
   imgui_options += [
-    'opengl=enabled',
+    'opengl=disabled',
     'glfw=enabled',
   ]
 endif
@@ -313,8 +324,13 @@ if get_option('mangoapp')
   xi_dep = dependency('xi')
 endif
 
-libdrm_dep = dependency('libdrm')
-tracefs_dep = dependency('libtracefs', required: false)
+if is_macos
+  libdrm_dep = null_dep
+  tracefs_dep = null_dep
+else
+  libdrm_dep = dependency('libdrm')
+  tracefs_dep = dependency('libtracefs', required: false)
+endif
 gpu_tracefs_deps = []
 gpu_tracefs_args = []
 tracefs_links = false
@@ -329,7 +345,11 @@ if tracefs_links
   gpu_tracefs_args += '-DHAVE_TRACEFS_GPU_MEM'
 endif
 
-subdir('mangohud-next/legacy_gpu_wrapper')
+if is_macos
+  mangohud_legacy_gpu_wrapper = []
+else
+  subdir('mangohud-next/legacy_gpu_wrapper')
+endif
 subdir('src')
 
 if get_option('include_doc')
@@ -368,6 +388,6 @@ if get_option('mangoplot').enabled()
   subdir('bin')
 endif
 
-if get_option('with_mangohud_next')
+if get_option('with_mangohud_next') and not is_macos
   subdir('mangohud-next')
 endif

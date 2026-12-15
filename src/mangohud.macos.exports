@@ -1,0 +1,3 @@
+_overlay_GetInstanceProcAddr
+_overlay_GetDeviceProcAddr
+_vkNegotiateLoaderLayerInterfaceVersion

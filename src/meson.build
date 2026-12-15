@@ -14,6 +14,10 @@ else
   libdir_mangohud = join_paths(get_option('prefix'), get_option('libdir'))
   ld_libdir_mangohud = ld_prefix
 endif
+if is_macos
+  libdir_mangohud = join_paths(get_option('prefix'), get_option('libdir'), 'MangoHud')
+  ld_libdir_mangohud = libdir_mangohud + '/'
+endif
 
 conf_data = configuration_data()
 
@@ -52,13 +56,20 @@ vklayer_files = files(
   'font_unispace.c',
   'logging.cpp',
   'config.cpp',
-  'gpu.cpp',
   'blacklist.cpp',
   'file_utils.cpp',
-  'nvidia.cpp',
-  'gpu_fdinfo.cpp',
-  'amdgpu.cpp'
 )
+
+if is_macos
+  vklayer_files += files(
+    'macos_cpu_mem.cpp',
+    'macos_file_utils.cpp',
+    'macos_gpu_ioaccel.cpp',
+    'macos_iostats.cpp',
+    'macos_keybinds.mm',
+    'macos_notify.cpp',
+  )
+endif
 
 opengl_files  = []
 if ['windows', 'mingw'].contains(host_machine.system())
@@ -77,6 +88,10 @@ endif
 
 if is_unixy
   vklayer_files += files(
+    'gpu.cpp',
+    'nvidia.cpp',
+    'gpu_fdinfo.cpp',
+    'amdgpu.cpp',
     'cpu.cpp',
     'memory.cpp',
     'iostats.cpp',
@@ -171,9 +186,15 @@ if is_unixy
   endif
 endif
 
-link_args = cc.get_supported_link_arguments(['-Wl,-Bsymbolic-functions', '-Wl,-z,relro', '-Wl,--exclude-libs,ALL', '-lGL', '-static-libstdc++'])
-# meson fails to check version-script so just force add
-link_args += '-Wl,--version-script,@0@'.format(join_paths(meson.current_source_dir(), 'mangohud.version'))
+if is_macos
+  link_args = [
+    '-Wl,-exported_symbols_list,@0@'.format(join_paths(meson.current_source_dir(), 'mangohud.macos.exports')),
+  ]
+else
+  link_args = cc.get_supported_link_arguments(['-Wl,-Bsymbolic-functions', '-Wl,-z,relro', '-Wl,--exclude-libs,ALL', '-lGL', '-static-libstdc++'])
+  # meson fails to check version-script so just force add
+  link_args += '-Wl,--version-script,@0@'.format(join_paths(meson.current_source_dir(), 'mangohud.version'))
+endif
 
 if is_unixy and get_option('with_wayland').enabled() and dep_wayland_client.version().version_compare('>=1.24')
   pre_args += '-DHAVE_WAYLAND_COLOR_TRACKING'
@@ -182,6 +203,11 @@ if is_unixy and get_option('with_wayland').enabled() and dep_wayland_client.vers
 else
   vulkan_color_files = []
   shim_wayland_dep = declare_dependency()
+endif
+
+macos_frameworks = declare_dependency()
+if is_macos
+  macos_frameworks = dependency('appleframeworks', modules : ['AppKit', 'IOKit'], required : true)
 endif
 
 mangohud_static_lib = static_library(
@@ -218,7 +244,8 @@ mangohud_static_lib = static_library(
     dep_vulkan_utility_libraries,
     windows_deps,
     implot_dep,
-    mangohud_version_dep],
+    mangohud_version_dep,
+    macos_frameworks],
   include_directories : [inc_common, next_client_inc],
   link_args : link_args,
   link_with: mangohud_legacy_gpu_wrapper,
@@ -235,39 +262,41 @@ mangohud_shared_lib = shared_library(
   install: true
 )
 
-mangohud_opengl_shared_lib = shared_library(
-  'MangoHud_opengl',
-  mangohud_version,
-  opengl_files,
-  vklayer_files,
-  util_files,
-  c_args : [
-    pre_args,
-    vulkan_wsi_args
-    ],
-  cpp_args : [
-    pre_args,
-    vulkan_wsi_args
-    ],
-  dependencies : [
-    mangohud_version_dep,
-    vulkan_wsi_deps,
-    dearimgui_dep,
-    spdlog_dep,
-    dbus_dep,
-    dep_dl,
-    dep_rt,
-    dep_pthread,
-    vulkan_headers_dep,
-    dep_vulkan_utility_libraries,
-    windows_deps,
-    implot_dep],
-  include_directories : [inc_common, next_client_inc],
-  link_args : link_args,
-  link_with: mangohud_static_lib,
-  install_dir : libdir_mangohud,
-  install: true
-)
+if not is_macos
+  mangohud_opengl_shared_lib = shared_library(
+    'MangoHud_opengl',
+    mangohud_version,
+    opengl_files,
+    vklayer_files,
+    util_files,
+    c_args : [
+      pre_args,
+      vulkan_wsi_args
+      ],
+    cpp_args : [
+      pre_args,
+      vulkan_wsi_args
+      ],
+    dependencies : [
+      mangohud_version_dep,
+      vulkan_wsi_deps,
+      dearimgui_dep,
+      spdlog_dep,
+      dbus_dep,
+      dep_dl,
+      dep_rt,
+      dep_pthread,
+      vulkan_headers_dep,
+      dep_vulkan_utility_libraries,
+      windows_deps,
+      implot_dep],
+    include_directories : [inc_common, next_client_inc],
+    link_args : link_args,
+    link_with: mangohud_static_lib,
+    install_dir : libdir_mangohud,
+    install: true
+  )
+endif
 
 if get_option('mangoapp')
   if not get_option('with_x11').enabled()
@@ -336,13 +365,24 @@ if is_unixy
   )
 endif
 
-configure_file(input : 'mangohud.json.in',
-  output : '@0@.@1@.json'.format(meson.project_name(), host_machine.cpu_family()),
-  configuration : conf_data,
-  install : true,
-  install_dir : join_paths(get_option('datadir'), 'vulkan', 'implicit_layer.d'),
-  install_tag : 'runtime',
-)
+if is_macos
+  configure_file(
+    input : 'mangohud-macos.json.in',
+    output : 'MangoHud.@0@.json'.format(host_machine.cpu_family()),
+    configuration : conf_data,
+    install : true,
+    install_dir : join_paths(libdir_mangohud, 'explicit_layer.d'),
+    install_tag : 'runtime',
+  )
+else
+  configure_file(input : 'mangohud.json.in',
+    output : '@0@.@1@.json'.format(meson.project_name(), host_machine.cpu_family()),
+    configuration : conf_data,
+    install : true,
+    install_dir : join_paths(get_option('datadir'), 'vulkan', 'implicit_layer.d'),
+    install_tag : 'runtime',
+  )
+endif
 
 configured_mangohud = configure_file(input : '../bin/mangohud.in',
   output : 'mangohud.vcs.in',

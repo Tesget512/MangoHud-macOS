@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <spdlog/spdlog.h>
 #include "logging.h"
+#include "timing.hpp"
 #include "overlay.h"
 #include "config.h"
 #include "file_utils.h"
@@ -271,7 +272,7 @@ void Logger::start_logging() {
   if(log_interval != 0){
     std::thread log_thread(&Logger::logging, this);
     // "mangohud-logging" wouldn't fit in the 15 byte limit
-    pthread_setname_np(log_thread.native_handle(), "mangohud-log");
+    mango_set_thread_name(log_thread, "mangohud-log");
     log_thread.detach();
   }
 }

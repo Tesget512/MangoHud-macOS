@@ -139,6 +139,11 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
       update_cgroup_mem();
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_io_read] || real_params->enabled[OVERLAY_PARAM_ENABLED_io_write])
       getIoStats(g_io_stats);
+#elif defined(__APPLE__)
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_ram] || logger->is_active())
+      update_meminfo();
+   if (real_params->enabled[OVERLAY_PARAM_ENABLED_procmem])
+      update_procmem();
 #endif
    if (gpus && gpus->active_gpu()) {
       currentLogData.gpu_load = gpus->active_gpu()->metrics.load;
@@ -152,6 +157,9 @@ void update_hw_info(const struct overlay_params& params, uint32_t vendorID)
    currentLogData.ram_used = memused;
    currentLogData.swap_used = swapused;
    currentLogData.process_rss = proc_mem_resident / float((2 << 29)); // GiB, consistent w/ other mem stats
+#elif defined(__APPLE__)
+   currentLogData.ram_used = memused;
+   currentLogData.process_rss = proc_mem_resident / float((2 << 29));
 #endif
 
    currentLogData.cpu_load = cpuStats.GetCPUDataTotal().percent;
@@ -182,7 +190,7 @@ struct hw_info_updater
    {
       thread = std::thread(&hw_info_updater::run, this);
       // Anything longer than this wouldn't fit in the 15 byte limit
-      pthread_setname_np(thread.native_handle(), "mangohud-hwinfo");
+      mango_set_thread_name(thread, "mangohud-hwinfo");
    }
 
    ~hw_info_updater()
@@ -744,6 +752,13 @@ void init_cpu_stats(overlay_params& params)
                            && enabled[OVERLAY_PARAM_ENABLED_cpu_stats];
    enabled[OVERLAY_PARAM_ENABLED_cpu_temp] = cpuStats.GetCpuFile()
                            && enabled[OVERLAY_PARAM_ENABLED_cpu_temp];
+#elif defined(__APPLE__)
+   auto& enabled = params.enabled;
+   enabled[OVERLAY_PARAM_ENABLED_cpu_stats] = cpuStats.Init()
+                           && enabled[OVERLAY_PARAM_ENABLED_cpu_stats];
+   enabled[OVERLAY_PARAM_ENABLED_cpu_temp] = false;
+   if (params.cpu_text.empty())
+      params.cpu_text = cpuStats.GetCPUDataTotal().label;
 #endif
 }
 

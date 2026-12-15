@@ -12,18 +12,23 @@
 #include <regex>
 #include <iostream>
 #include <array>
+#ifndef __APPLE__
 #include "amdgpu.h"
 #include "nvidia.h"
 #include "gpu_metrics_util.h"
 #include "gpu_fdinfo.h"
+#endif
+#include "gpu_metrics_util.h"
 
 class GPU {
     public:
         gpu_metrics metrics;
         std::string drm_node;
+#ifndef __APPLE__
         std::unique_ptr<NVIDIA> nvidia = nullptr;
         std::unique_ptr<AMDGPU> amdgpu = nullptr;
         std::unique_ptr<GPU_fdinfo> fdinfo = nullptr;
+#endif
         bool is_active = false;
         std::string pci_dev;
         uint32_t vendor_id = 0;
@@ -36,6 +41,7 @@ class GPU {
         )
             : drm_node(drm_node), pci_dev(pci_dev), vendor_id(vendor_id), device_id(device_id),
             driver(driver) {
+#ifndef __APPLE__
                 if (vendor_id == 0x10de)
                     nvidia = std::make_unique<NVIDIA>(pci_dev);
 
@@ -48,9 +54,15 @@ class GPU {
                     driver == "msm_dpu" || driver == "msm_drm"
                 )
                     fdinfo = std::make_unique<GPU_fdinfo>(driver, pci_dev, drm_node, device_id, vendor_id);
+#endif
         }
 
         gpu_metrics get_metrics() {
+#ifdef __APPLE__
+            extern bool macos_gpu_copy_metrics(uint32_t, uint32_t, gpu_metrics&);
+            macos_gpu_copy_metrics(vendor_id, device_id, metrics);
+            return metrics;
+#else
             if (nvidia)
                 this->metrics = nvidia->copy_metrics();
 
@@ -61,17 +73,21 @@ class GPU {
                 this->metrics = fdinfo->copy_metrics();
 
             return metrics;
+#endif
         };
 
         std::vector<int> nvidia_pids() {
+#ifndef __APPLE__
 #ifdef HAVE_NVML
             if (nvidia)
                 return nvidia->pids();
+#endif
 #endif
             return std::vector<int>();
         }
 
         void pause() {
+#ifndef __APPLE__
             if (nvidia)
                 nvidia->pause();
 
@@ -80,9 +96,11 @@ class GPU {
 
             if (fdinfo)
                 fdinfo->pause();
+#endif
         }
 
         void resume() {
+#ifndef __APPLE__
             if (nvidia)
                 nvidia->resume();
 
@@ -91,21 +109,28 @@ class GPU {
 
             if (fdinfo)
                 fdinfo->resume();
+#endif
         }
 
         bool is_apu() {
+#ifdef __APPLE__
+            return false;
+#else
             if (amdgpu)
                 return amdgpu->is_apu;
             else
                 return false;
+#endif
         }
 
         std::shared_ptr<Throttling> throttling() {
+#ifndef __APPLE__
             if (nvidia)
                 return nvidia->throttling;
 
             if (amdgpu)
                 return amdgpu->throttling;
+#endif
 
             return nullptr;
         }
@@ -160,9 +185,15 @@ class GPUS {
         }
 
         void get_metrics() {
+#ifdef __APPLE__
             std::lock_guard<std::mutex> lock(mutex);
             for (auto gpu : available_gpus)
                 gpu->get_metrics();
+#else
+            std::lock_guard<std::mutex> lock(mutex);
+            for (auto gpu : available_gpus)
+                gpu->get_metrics();
+#endif
         }
 
         std::vector<std::shared_ptr<GPU>> selected_gpus() {
@@ -207,6 +238,9 @@ class GPUS {
 };
 
 extern std::unique_ptr<GPUS> gpus;
+#ifdef __APPLE__
+void macos_gpu_select_device(uint32_t vendor_id, uint32_t device_id);
+#endif
 
 void getNvidiaGpuInfo(const struct overlay_params& params);
 void getAmdGpuInfo(void);

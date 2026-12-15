@@ -76,6 +76,11 @@ static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char*
 
     return false;
 }
+#elif defined(__APPLE__)
+#include "macos_keybinds.h"
+static inline bool keys_are_pressed(const std::vector<KeySym>& keys, const char* = nullptr) {
+    return macos_keys_are_pressed(keys);
+}
 #endif
 
 #endif //MANGOHUD_KEYBINDS_H

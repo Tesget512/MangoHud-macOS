@@ -2139,6 +2139,10 @@ static VkResult overlay_CreateDevice(
 
    instance_data->pd_vtable.GetPhysicalDeviceProperties(device_data->physical_device,
                                                      &device_data->properties);
+#ifdef __APPLE__
+   macos_gpu_select_device(device_data->properties.vendorID,
+                           device_data->properties.deviceID);
+#endif
 
    VkLayerDeviceCreateInfo *load_data_info =
       get_device_chain_info(pCreateInfo, VK_LOADER_DATA_CALLBACK);

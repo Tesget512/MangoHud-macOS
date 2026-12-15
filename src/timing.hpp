@@ -3,6 +3,11 @@
 #define MANGOHUD_TIMING_HPP
 
 #include <chrono>
+#include <thread>
+
+#if defined(__APPLE__) || defined(__linux__)
+#include <pthread.h>
+#endif
 
 #include "mesa/util/os_time.h"
 
@@ -19,5 +24,17 @@ public:
 };
 
 using Clock = MesaClock;
+
+static inline void mango_set_thread_name(std::thread& thread, const char* name) {
+#ifdef __APPLE__
+    (void)thread;
+    pthread_setname_np(name);
+#elif defined(__linux__)
+    pthread_setname_np(thread.native_handle(), name);
+#else
+    (void)thread;
+    (void)name;
+#endif
+}
 
 #endif //MANGOHUD_TIMING_HPP

@@ -197,6 +197,48 @@ parse_string_to_keysym_vec(const char *str)
 #define parse_toggle_preset         parse_string_to_keysym_vec
 #define parse_reset_fps_metrics     parse_string_to_keysym_vec
 
+#elif defined(__APPLE__)
+static std::vector<KeySym> parse_string_to_keysym_vec(const char *str)
+{
+   static const std::map<std::string, KeySym> named = {
+      {"Shift_L", 0xffe1}, {"Shift_R", 0xffe2},
+      {"Control_L", 0xffe3}, {"Control_R", 0xffe4},
+      {"Alt_L", 0xffe9}, {"Alt_R", 0xffea},
+      {"Super_L", 0xffeb}, {"Super_R", 0xffec},
+      {"BackSpace", 0xff08}, {"Tab", 0xff09}, {"Return", 0xff0d},
+      {"Escape", 0xff1b}, {"Delete", 0xffff}, {"Home", 0xff50},
+      {"Left", 0xff51}, {"Up", 0xff52}, {"Right", 0xff53},
+      {"Down", 0xff54}, {"Page_Up", 0xff55}, {"Page_Down", 0xff56},
+      {"End", 0xff57}
+   };
+   std::vector<KeySym> keys;
+   for (auto& token : str_tokenize(str)) {
+      trim(token);
+      auto it = named.find(token);
+      if (it != named.end()) {
+         keys.push_back(it->second);
+      } else if (token.size() == 1) {
+         keys.push_back(static_cast<unsigned char>(std::tolower(token[0])));
+      } else if (token.size() >= 2 && token[0] == 'F') {
+         int n = std::atoi(token.c_str() + 1);
+         if (n >= 1 && n <= 12)
+            keys.push_back(0xffbe + static_cast<KeySym>(n - 1));
+      } else {
+         SPDLOG_ERROR("Unrecognized key: '{}'", token);
+      }
+   }
+   return keys;
+}
+#define parse_toggle_hud            parse_string_to_keysym_vec
+#define parse_toggle_hud_position   parse_string_to_keysym_vec
+#define parse_toggle_logging        parse_string_to_keysym_vec
+#define parse_reload_cfg            parse_string_to_keysym_vec
+#define parse_upload_log            parse_string_to_keysym_vec
+#define parse_upload_logs           parse_string_to_keysym_vec
+#define parse_toggle_fps_limit      parse_string_to_keysym_vec
+#define parse_toggle_preset         parse_string_to_keysym_vec
+#define parse_reset_fps_metrics     parse_string_to_keysym_vec
+
 #else
 #define parse_toggle_hud(x)            {}
 #define parse_toggle_hud_position(x)   {}
@@ -974,7 +1016,18 @@ parse_overlay_config(struct overlay_params *params,
       current_preset = params->preset[0];
    }
 
-#if defined(HAVE_X11) || defined(HAVE_WAYLAND)
+#if defined(HAVE_X11) || defined(HAVE_WAYLAND) || defined(__APPLE__)
+#if defined(__APPLE__)
+   params->toggle_hud = { 0xffe2, 0xffc9 };
+   params->toggle_hud_position = { 0xffe2, 0xffc8 };
+   params->toggle_preset = { 0xffe2, 0xffc7 };
+   params->reset_fps_metrics = { 0xffe2, 0xffc6};
+   params->toggle_fps_limit = { 0xffe1, 0xffbe };
+   params->toggle_logging = { 0xffe1, 0xffbf };
+   params->reload_cfg = { 0xffe1, 0xffc1 };
+   params->upload_log = { 0xffe1, 0xffc0 };
+   params->upload_logs = { 0xffe3, 0xffc0 };
+#else
    params->toggle_hud = { XKB_KEY_Shift_R, XKB_KEY_F12 };
    params->toggle_hud_position = { XKB_KEY_Shift_R, XKB_KEY_F11 };
    params->toggle_preset = { XKB_KEY_Shift_R, XKB_KEY_F10 };
@@ -984,6 +1037,7 @@ parse_overlay_config(struct overlay_params *params,
    params->reload_cfg = { XKB_KEY_Shift_L, XKB_KEY_F4 };
    params->upload_log = { XKB_KEY_Shift_L, XKB_KEY_F3 };
    params->upload_logs = { XKB_KEY_Control_L, XKB_KEY_F3 };
+#endif
 #endif
 
 #ifdef _WIN32
