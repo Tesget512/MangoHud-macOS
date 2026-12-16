@@ -1979,6 +1979,13 @@ void HudElements::sort_elements(const std::pair<std::string, std::string>& optio
 
     auto check_param = display_params.find(param);
     if (check_param != display_params.end()) {
+        if (value == "0" &&
+            param != "custom_text" &&
+            param != "custom_text_center" &&
+            param != "exec" &&
+            param != "graphs") {
+            return;
+        }
         const Function& func = check_param->second;
 
         if (param == "debug") {

@@ -534,6 +534,16 @@ static void snapshot_swapchain_frame(struct swapchain_data *data)
 {
    struct device_data *device_data = data->device;
    struct instance_data *instance_data = device_data->instance;
+#ifdef __APPLE__
+   if (instance_data->notifier.consume_reload_pending()) {
+      std::lock_guard<std::mutex> lk(instance_data->notifier.mutex);
+      parse_overlay_config(&instance_data->params, getenv("MANGOHUD_CONFIG"), false);
+      init_cpu_stats(instance_data->params);
+      if (auto shared_params = get_params()) {
+         init_cpu_stats(*shared_params);
+      }
+   }
+#endif
    update_hud_info(data->sw_stats, instance_data->params, device_data->properties.vendorID);
    check_keybinds(instance_data->params);
 #ifdef __linux__
@@ -543,6 +553,8 @@ static void snapshot_swapchain_frame(struct swapchain_data *data)
    }
 #endif
 }
+
+static void check_fonts(struct swapchain_data* data);
 
 static void compute_swapchain_display(struct swapchain_data *data)
 {
@@ -554,6 +566,10 @@ static void compute_swapchain_display(struct swapchain_data *data)
 
    auto saved_imgui_context = get_current_imgui_contexts();
    make_imgui_contexts_current(data->imgui_contexts);
+
+   // Rebuild font atlas before ImGui::NewFrame() when hot-reload changes font_size
+   // so glyph layout and texture coordinates stay in sync on the very first frame.
+   check_fonts(data);
 
 #ifdef VK_USE_PLATFORM_WAYLAND_KHR
    if (data->colorspace == VK_COLOR_SPACE_PASS_THROUGH_EXT)
@@ -2274,6 +2290,9 @@ static VkResult overlay_CreateInstance(
    if (!is_blacklisted()) {
 #ifdef __linux__
       init_system_info();
+      instance_data->notifier.params = &instance_data->params;
+      start_notifier(instance_data->notifier);
+#elif defined(__APPLE__)
       instance_data->notifier.params = &instance_data->params;
       start_notifier(instance_data->notifier);
 #endif

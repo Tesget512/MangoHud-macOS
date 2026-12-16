@@ -668,7 +668,7 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
 
    HUDElements.is_vulkan = is_vulkan;
    ImGui::GetIO().FontGlobalScale = real_params->font_scale;
-   static float ralign_width = 0, old_scale = 0;
+   static float ralign_width = 0, old_scale = 0, old_font_size = 0;
    auto io = ImGui::GetIO();
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only]){
       window_size = ImVec2((to_string(int(HUDElements.sw_stats->fps)).length() * ImGui::CalcTextSize("A").x) + 15.f, get_params()->height);
@@ -680,9 +680,11 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
    unsigned height = io.DisplaySize.y;
    auto now = Clock::now();
 
-   if (old_scale != real_params->font_scale) {
+   const float active_font_size = ImGui::GetFontSize();
+   if (old_scale != real_params->font_scale || old_font_size != active_font_size) {
       HUDElements.ralign_width = ralign_width = ImGui::CalcTextSize("A").x * 4 /* characters */;
       old_scale = real_params->font_scale;
+      old_font_size = active_font_size;
    }
    ImGuiTableFlags table_flags = ImGuiTableFlags_NoClip;
    if(real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
