@@ -2298,6 +2298,11 @@ static VkResult overlay_CreateInstance(
 #endif
 
       init_cpu_stats(instance_data->params);
+#ifdef __APPLE__
+      if (auto shared_params = get_params()) {
+         init_cpu_stats(*shared_params);
+      }
+#endif
 
       instance_data->engine = engine;
       instance_data->engineName = engineName;

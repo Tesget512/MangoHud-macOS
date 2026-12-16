@@ -359,6 +359,119 @@ void overlay_end_frame()
    ImGui::PopStyleVar(5);
 }
 
+struct CardLayoutMetrics {
+   float window_width = 0.0f;
+   float label_col_width = 0.0f;
+   bool use_custom_columns = false;
+};
+
+static CardLayoutMetrics compute_card_layout(const swapchain_stats& data, const overlay_params& params)
+{
+   CardLayoutMetrics layout {};
+   layout.window_width = static_cast<float>(params.width);
+   if (params.enabled[OVERLAY_PARAM_ENABLED_horizontal] ||
+       params.enabled[OVERLAY_PARAM_ENABLED_fps_only] ||
+       params.table_columns == 0) {
+      return layout;
+   }
+
+   auto& io = ImGui::GetIO();
+   const float prev_scale = io.FontGlobalScale;
+   io.FontGlobalScale = params.font_scale;
+
+   const ImGuiStyle& style = ImGui::GetStyle();
+   const float char_w = ImGui::CalcTextSize("A").x;
+   const float ralign_w = char_w * 4.0f;
+   const float outline_pad = (params.enabled[OVERLAY_PARAM_ENABLED_text_outline] && params.text_outline_thickness > 0.0f)
+      ? ceilf(params.text_outline_thickness * 2.0f)
+      : 0.0f;
+
+   float max_label_w = 0.0f;
+   auto consider_label = [&](const char* text) {
+      if (text && *text)
+         max_label_w = std::max(max_label_w, ImGui::CalcTextSize(text).x);
+   };
+
+   if (params.enabled[OVERLAY_PARAM_ENABLED_fps])
+      consider_label(engine_name(data));
+   if (params.enabled[OVERLAY_PARAM_ENABLED_gpu_stats]) {
+      if (gpus && !gpus->selected_gpus().empty()) {
+         for (const auto& gpu : gpus->selected_gpus())
+            consider_label(gpu->gpu_text().c_str());
+      } else {
+         consider_label("GPU");
+      }
+   }
+   if (params.enabled[OVERLAY_PARAM_ENABLED_vram]) {
+      consider_label("VRAM");
+#ifdef __APPLE__
+      if (params.enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock])
+         consider_label("Mem clock");
+#endif
+   }
+   if (params.enabled[OVERLAY_PARAM_ENABLED_cpu_stats]) {
+      const char* cpu_label = params.cpu_text.empty() ? "CPU" : params.cpu_text.c_str();
+      consider_label(cpu_label);
+   }
+   if (params.enabled[OVERLAY_PARAM_ENABLED_ram])
+      consider_label("RAM");
+   if (params.enabled[OVERLAY_PARAM_ENABLED_swap])
+      consider_label("SWAP");
+   if (params.enabled[OVERLAY_PARAM_ENABLED_io_read] || params.enabled[OVERLAY_PARAM_ENABLED_io_write])
+      consider_label("IO RW");
+   if (params.enabled[OVERLAY_PARAM_ENABLED_wine] && !wineVersion.empty())
+      consider_label("WINE");
+
+   float max_unit_w = std::max(ImGui::CalcTextSize("°C").x, ImGui::CalcTextSize("%").x);
+   if (data.font_small) {
+      ImGui::PushFont(data.font_small);
+      max_unit_w = std::max(max_unit_w, ImGui::CalcTextSize("MHz").x);
+      max_unit_w = std::max(max_unit_w, ImGui::CalcTextSize("GiB").x);
+      max_unit_w = std::max(max_unit_w, ImGui::CalcTextSize("FPS").x);
+      ImGui::PopFont();
+   } else {
+      max_unit_w = std::max(max_unit_w, char_w * 2.0f);
+   }
+
+   const float window_pad_x = params.enabled[OVERLAY_PARAM_ENABLED_hud_compact] ? 0.0f : style.WindowPadding.x;
+   const float cell_pad_x = style.CellPadding.x;
+   const float cols = static_cast<float>(params.table_columns);
+   const float base_inner = std::max(0.0f, layout.window_width - window_pad_x * 2.0f);
+   const float base_col_inner = std::max(0.0f, base_inner / cols - cell_pad_x * 2.0f);
+
+   const float label_gap = std::max(8.0f, char_w * 0.85f);
+   const float required_label_col = max_label_w + outline_pad + label_gap;
+   const float min_value_col = ralign_w + 1.0f + max_unit_w + outline_pad + std::max(6.0f, char_w * 0.5f);
+
+   if (params.table_columns >= 2) {
+      const float value_col = std::max(base_col_inner, min_value_col);
+      float label_col = std::max(base_col_inner, required_label_col);
+      const float value_cols_total = static_cast<float>(params.table_columns - 1) * (value_col + cell_pad_x * 2.0f);
+      float desired_width = window_pad_x * 2.0f + (label_col + cell_pad_x * 2.0f) + value_cols_total;
+
+      if (io.DisplaySize.x > 40.0f) {
+         const float max_width = std::max(layout.window_width, io.DisplaySize.x - 20.0f);
+         if (desired_width > max_width) {
+            desired_width = max_width;
+            const float avail_for_label = desired_width - window_pad_x * 2.0f - value_cols_total - cell_pad_x * 2.0f;
+            label_col = std::max(base_col_inner, avail_for_label);
+         }
+      }
+
+      layout.window_width = ceilf(std::max(layout.window_width, desired_width));
+      layout.label_col_width = ceilf(label_col);
+      layout.use_custom_columns = true;
+   } else if (required_label_col > base_col_inner + 0.5f) {
+      float desired_width = window_pad_x * 2.0f + required_label_col + cell_pad_x * 2.0f;
+      if (io.DisplaySize.x > 40.0f)
+         desired_width = std::min(desired_width, std::max(layout.window_width, io.DisplaySize.x - 20.0f));
+      layout.window_width = ceilf(std::max(layout.window_width, desired_width));
+   }
+
+   io.FontGlobalScale = prev_scale;
+   return layout;
+}
+
 void position_layer(struct swapchain_stats& data, const struct overlay_params& params, const ImVec2& window_size)
 {
    auto real_params = get_params();
@@ -371,7 +484,13 @@ void position_layer(struct swapchain_stats& data, const struct overlay_params& p
    ImGui::SetNextWindowBgAlpha(real_params->background_alpha);
    // Width 0 lets ImGui fit the horizontal HUD to its content
    bool fit_width = real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && !real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal_stretch];
-   ImGui::SetNextWindowSize(ImVec2(fit_width ? 0.0f : window_size.x, window_size.y), ImGuiCond_Always);
+   float effective_width = window_size.x;
+   if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+       !real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only] &&
+       real_params->table_columns > 0) {
+      effective_width = compute_card_layout(data, *real_params).window_width;
+   }
+   ImGui::SetNextWindowSize(ImVec2(fit_width ? 0.0f : effective_width, window_size.y), ImGuiCond_Always);
    switch (real_params->position) {
    case LAYER_POSITION_TOP_LEFT:
       ImGui::SetNextWindowPos(ImVec2(margin + real_params->offset_x, margin + real_params->offset_y), ImGuiCond_Always);
@@ -670,12 +789,14 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
    ImGui::GetIO().FontGlobalScale = real_params->font_scale;
    static float ralign_width = 0, old_scale = 0, old_font_size = 0;
    auto io = ImGui::GetIO();
+   CardLayoutMetrics card_layout {};
    if (real_params->enabled[OVERLAY_PARAM_ENABLED_fps_only]){
       window_size = ImVec2((to_string(int(HUDElements.sw_stats->fps)).length() * ImGui::CalcTextSize("A").x) + 15.f, get_params()->height);
    } else if (real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal]) {
       window_size = ImVec2(io.DisplaySize.x, real_params->height);
    } else {
-      window_size = ImVec2(real_params->width, real_params->height);
+      card_layout = compute_card_layout(data, *real_params);
+      window_size = ImVec2(card_layout.window_width, real_params->height);
    }
    unsigned height = io.DisplaySize.y;
    auto now = Clock::now();
@@ -686,7 +807,7 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
       old_scale = real_params->font_scale;
       old_font_size = active_font_size;
    }
-   ImGuiTableFlags table_flags = ImGuiTableFlags_NoClip;
+   ImGuiTableFlags table_flags = ImGuiTableFlags_NoClip | ImGuiTableFlags_NoSavedSettings;
    if(real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal])
       table_flags = ImGuiTableFlags_NoClip | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX;
 
@@ -694,6 +815,14 @@ void render_imgui(swapchain_stats& data, struct overlay_params& params, ImVec2& 
       ImGui::Begin("Main", &gui_open, ImGuiWindowFlags_NoDecoration);
       data.main_window_pos = ImGui::GetWindowPos();
       if (ImGui::BeginTable("hud", real_params->table_columns, table_flags )) {
+         if (!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] &&
+             card_layout.use_custom_columns &&
+             real_params->table_columns >= 2) {
+            ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, card_layout.label_col_width);
+            for (unsigned col = 1; col < real_params->table_columns; ++col) {
+               ImGui::TableSetupColumn(nullptr, ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            }
+         }
          HUDElements.place = 0;
          for (auto& func : HUDElements.ordered_functions){
             if(!real_params->enabled[OVERLAY_PARAM_ENABLED_horizontal] && func.name != "exec")
