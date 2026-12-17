@@ -21,6 +21,22 @@ static std::string get_proc_name() {
    return get_basename(get_exe_path());
 }
 
+static std::string normalize_blacklist_name(const std::string& raw) {
+    std::string item = raw;
+    trim(item);
+    if (item.size() >= 2 &&
+        ((item.front() == '"' && item.back() == '"') ||
+         (item.front() == '\'' && item.back() == '\''))) {
+        item = item.substr(1, item.size() - 2);
+        trim(item);
+    }
+    const size_t sep = item.find_last_of("/\\");
+    if (sep != std::string::npos && sep + 1 < item.size()) {
+        item = item.substr(sep + 1);
+    }
+    return to_lower(item);
+}
+
 static  std::vector<std::string> blacklist {
     "Amazon Games UI.exe",
     "Battle.net.exe",
@@ -81,7 +97,17 @@ static bool check_blacklisted() {
     std::string proc_name = get_proc_name();
     std::string engine_name = global_engine_name;
     global_proc_name = proc_name;
-    bool blacklisted = std::find(blacklist.begin(), blacklist.end(), proc_name) != blacklist.end();
+    const std::string normalized_proc = normalize_blacklist_name(proc_name);
+    bool blacklisted = false;
+    if (!normalized_proc.empty()) {
+        blacklisted = std::any_of(
+            blacklist.begin(),
+            blacklist.end(),
+            [&](const std::string& entry) {
+                return normalize_blacklist_name(entry) == normalized_proc;
+            }
+        );
+    }
     blacklisted |= std::find(blacklist_engine.begin(), blacklist_engine.end(), engine_name) != blacklist_engine.end();
 
     static bool printed = false;
@@ -102,11 +128,22 @@ bool is_blacklisted(bool force_recheck) {
 
 void add_blacklist(const std::string& new_item) {
     // check if item exits in blacklist before adding new item
-    if(std::find(blacklist.begin(), blacklist.end(), new_item) != blacklist.end()) {
+    const std::string normalized_new = normalize_blacklist_name(new_item);
+    if (normalized_new.empty()) {
+        return;
+    }
+    const bool exists = std::any_of(
+        blacklist.begin(),
+        blacklist.end(),
+        [&](const std::string& entry) {
+            return normalize_blacklist_name(entry) == normalized_new;
+        }
+    );
+    if (exists) {
         return;
     }
 
-    blacklist.push_back (new_item);
+    blacklist.push_back(normalized_new);
     is_blacklisted(true);
 }
 

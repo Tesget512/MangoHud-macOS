@@ -1641,6 +1641,9 @@ static bool is_present_mode_supported(VkPhysicalDevice device, VkSurfaceKHR surf
    return false;
 }
 
+static constexpr uint32_t MANGOHUD_MIN_SWAPCHAIN_WIDTH = 320;
+static constexpr uint32_t MANGOHUD_MIN_SWAPCHAIN_HEIGHT = 240;
+
 static VkResult overlay_CreateSwapchainKHR(
     VkDevice                                    device,
     const VkSwapchainCreateInfoKHR*             pCreateInfo,
@@ -1651,8 +1654,21 @@ static VkResult overlay_CreateSwapchainKHR(
 
    struct device_data *device_data = FIND(struct device_data, device);
    ::scoped_lock overlay_lock(device_data->overlay_mutex);
-   const bool draw_overlay = device_data->graphic_queue &&
+   const bool extent_too_small =
+      createInfo.imageExtent.width < MANGOHUD_MIN_SWAPCHAIN_WIDTH ||
+      createInfo.imageExtent.height < MANGOHUD_MIN_SWAPCHAIN_HEIGHT;
+   if (extent_too_small) {
+      SPDLOG_DEBUG("Skipping MangoHud overlay on small swapchain {}x{} (minimum {}x{})",
+                   createInfo.imageExtent.width, createInfo.imageExtent.height,
+                   MANGOHUD_MIN_SWAPCHAIN_WIDTH, MANGOHUD_MIN_SWAPCHAIN_HEIGHT);
+   }
+   const bool draw_overlay = !is_blacklisted() &&
+      !extent_too_small &&
+      device_data->graphic_queue &&
       !(createInfo.flags & VK_SWAPCHAIN_CREATE_PROTECTED_BIT_KHR);
+   SPDLOG_DEBUG("CreateSwapchainKHR extent={}x{} blacklisted={} draw_overlay={} queue={}",
+                createInfo.imageExtent.width, createInfo.imageExtent.height,
+                is_blacklisted(), draw_overlay, device_data->graphic_queue != nullptr);
    if (draw_overlay)
       createInfo.imageUsage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 
@@ -1776,7 +1792,10 @@ static VkResult overlay_QueuePresentKHR(
       }
 
       struct overlay_draw *draw = nullptr;
-      if (swapchain_data) {
+      if (swapchain_data &&
+          !is_blacklisted() &&
+          swapchain_data->width >= MANGOHUD_MIN_SWAPCHAIN_WIDTH &&
+          swapchain_data->height >= MANGOHUD_MIN_SWAPCHAIN_HEIGHT) {
          draw = before_present(swapchain_data, queue_data,
                                pPresentInfo->pWaitSemaphores,
                                pPresentInfo->waitSemaphoreCount,
