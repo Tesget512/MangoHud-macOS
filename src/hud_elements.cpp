@@ -171,12 +171,38 @@ void HudElements::version(){
 void HudElements::gpu_stats(){
     if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats] && gpus){
         for (auto& gpu : gpus->selected_gpus()) {
+#ifdef __APPLE__
+            const bool has_load = gpu->metrics.load >= 0;
+            const bool has_temp = gpu->metrics.temp >= 0 &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_temp];
+            const bool has_jtemp = gpu->metrics.junction_temp > -1 &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_junction_temp];
+            const bool has_fan = gpu->metrics.fan_speed >= 0 &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan] && !gpu->is_apu();
+            const bool has_clock = gpu->metrics.CoreClock >= 0 &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_core_clock];
+            const bool has_power = gpu->metrics.powerUsage >= 0.0f &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_power];
+            const bool has_eff = gpu->metrics.powerUsage > 0.0f &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_efficiency];
+            const bool has_voltage = gpu->metrics.voltage >= 0 &&
+                HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_voltage];
+            if (!has_load && !has_temp && !has_jtemp && !has_fan &&
+                !has_clock && !has_power && !has_eff && !has_voltage) {
+                continue;
+            }
+#endif
             ImguiNextColumnFirstItem();
             HUDElements.TextColored(HUDElements.colors.gpu, "%s", gpu->gpu_text().c_str());
 
+#ifndef __APPLE__
             ImguiNextColumnOrNewRow();
+#endif
             auto text_color = HUDElements.colors.text;
             if (gpu->metrics.load >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_load_change]){
+#ifdef __APPLE__
+                ImguiNextColumnOrNewRow();
+#endif
                 struct LOAD_DATA gpu_data = {
                     HUDElements.colors.gpu_load_low,
                     HUDElements.colors.gpu_load_med,
@@ -191,6 +217,9 @@ void HudElements::gpu_stats(){
                 HUDElements.TextColored(load_color,"%%");
             }
             else if (gpu->metrics.load >= 0) {
+#ifdef __APPLE__
+                ImguiNextColumnOrNewRow();
+#endif
                 right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.load);
                 ImGui::SameLine(0, 1.0f);
                 HUDElements.TextColored(text_color,"%%");
@@ -231,7 +260,7 @@ void HudElements::gpu_stats(){
                 ImGui::PopFont();
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan] && !gpu->is_apu()){
+            if (gpu->metrics.fan_speed >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_fan] && !gpu->is_apu()){
                 ImguiNextColumnOrNewRow();
                 right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.fan_speed);
                 ImGui::SameLine(0, 1.0f);
@@ -266,14 +295,22 @@ void HudElements::gpu_stats(){
                     right_aligned_text(text_color, HUDElements.ralign_width, "%.1f", gpu->metrics.powerUsage);
                 ImGui::SameLine(0, 1.0f);
                 ImGui::PushFont(HUDElements.sw_stats->font_small);
+#ifdef __APPLE__
+                if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_power_limit] && gpu->metrics.powerLimit > 0.0f)
+#else
                 if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_power_limit])
+#endif
                     HUDElements.TextColored(HUDElements.colors.text, "/%.0fW", gpu->metrics.powerLimit);
                 else
                     HUDElements.TextColored(HUDElements.colors.text, "W");
                 ImGui::PopFont();
             }
 
+#ifdef __APPLE__
+            if (gpu->metrics.powerUsage > 0.0f && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_efficiency]) {
+#else
             if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_efficiency]) {
+#endif
                 ImguiNextColumnOrNewRow();
                 float efficiency;
                 const char* efficiency_unit;
@@ -291,7 +328,7 @@ void HudElements::gpu_stats(){
                 ImGui::PopFont();
             }
 
-            if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_voltage]) {
+            if (gpu->metrics.voltage >= 0 && HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_voltage]) {
                 ImguiNextColumnOrNewRow();
                 right_aligned_text(text_color, HUDElements.ralign_width, "%i", gpu->metrics.voltage);
                 ImGui::SameLine(0, 1.0f);
@@ -544,6 +581,17 @@ void HudElements::vram(){
         size_t i = 0;
         if (HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_stats]){
             for (auto& gpu : gpus->selected_gpus()) {
+#ifdef __APPLE__
+                const bool has_vram_value = gpu->metrics.sys_vram_used >= 0.0f;
+                const bool has_mem_temp = gpu->metrics.memory_temp > -1 &&
+                    HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp];
+                const bool has_mem_clock = gpu->metrics.MemClock >= 0 &&
+                    HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_clock];
+                if (!has_vram_value && !has_mem_temp && !has_mem_clock) {
+                    i++;
+                    continue;
+                }
+#endif
                 ImguiNextColumnFirstItem();
                 // Just iterate through the user selected GPUs
                 if (!HUDElements.params->gpu_list.empty())
@@ -636,6 +684,10 @@ void HudElements::proc_vram() {
 
     size_t idx = 0;
     for (const std::shared_ptr<GPU>& gpu : gpus->selected_gpus()) {
+#ifdef __APPLE__
+        if (gpu->metrics.proc_vram_used < 0.0f)
+            continue;
+#endif
         ImguiNextColumnFirstItem();
 
         if (gpus->selected_gpus().size() > 1)
@@ -659,6 +711,7 @@ void HudElements::proc_vram() {
         // show only if vram is not enabled
         if (
             !HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_vram] &&
+            gpu->metrics.memory_temp > -1 &&
             HUDElements.params->enabled[OVERLAY_PARAM_ENABLED_gpu_mem_temp]
         ) {
             ImguiNextColumnOrNewRow();

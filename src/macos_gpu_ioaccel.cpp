@@ -1,4 +1,5 @@
 #include "gpu.h"
+#include "macos_gpu_telemetry.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -6,8 +7,27 @@
 #include <algorithm>
 #include <memory>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace {
+
+constexpr const char* kTrackedPerfStatKeys[] = {
+    "Device Utilization %",
+    "GPU Core Utilization %",
+    "GPU Activity(%)",
+    "GPU Memory Utilization %",
+    "Temperature(C)",
+    "Core Clock(MHz)",
+    "Memory Clock(MHz)",
+    "Total Power(W)",
+    "Fan Speed(%)",
+    "vramUsedBytes",
+    "inUseVidMemoryBytes",
+    "vramFreeBytes",
+    "vramSizeBytes",
+    "vramTotalBytes",
+};
 
 struct io_object_guard {
     io_object_t value = 0;
@@ -41,23 +61,23 @@ bool number(CFDictionaryRef dict, const char* key, double& out)
 
 bool pci_id(io_registry_entry_t service, const char* key, uint32_t& value)
 {
-    // IOAccelerator is a display-class service below its PCI device in the
-    // service plane. Walk upward so the match uses the same vendor/device
-    // identifiers exposed by VkPhysicalDeviceProperties.
-    io_registry_entry_t entry = 0;
-    if (IORegistryEntryGetParentEntry(service, kIOServicePlane, &entry) != KERN_SUCCESS)
+    // IOAccelerator (including NullMoth NVAccel) sits below its IOPCIDevice
+    // in the service plane. Check the service first and walk upward so the
+    // match uses the exact PCI vendor/device IDs from VkPhysicalDeviceProperties.
+    if (!service || IOObjectRetain(service) != KERN_SUCCESS)
         return false;
-    while (entry) {
+    io_registry_entry_t entry = service;
+    constexpr int kMaxParentWalkDepth = 16;
+    for (int depth = 0; entry && depth < kMaxParentWalkDepth; ++depth) {
         auto raw = property(entry, key);
         if (raw) {
             bool found = false;
-            if (CFGetTypeID(raw) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)raw) >= 4) {
-                const UInt8* bytes = CFDataGetBytePtr((CFDataRef)raw);
-                value = static_cast<uint32_t>(bytes[0]) |
-                        (static_cast<uint32_t>(bytes[1]) << 8) |
-                        (static_cast<uint32_t>(bytes[2]) << 16) |
-                        (static_cast<uint32_t>(bytes[3]) << 24);
-                found = true;
+            if (CFGetTypeID(raw) == CFDataGetTypeID()) {
+                const CFIndex len = CFDataGetLength(static_cast<CFDataRef>(raw));
+                if (len >= 2) {
+                    const UInt8* bytes = CFDataGetBytePtr(static_cast<CFDataRef>(raw));
+                    found = decode_macos_pci_id_bytes(bytes, static_cast<size_t>(len), value);
+                }
             } else if (CFGetTypeID(raw) == CFNumberGetTypeID()) {
                 int32_t n = 0;
                 found = CFNumberGetValue((CFNumberRef)raw, kCFNumberSInt32Type, &n);
@@ -77,79 +97,103 @@ bool pci_id(io_registry_entry_t service, const char* key, uint32_t& value)
             break;
         entry = next;
     }
+    if (entry)
+        IOObjectRelease(entry);
     return false;
 }
 
-bool copy_metrics_for(uint32_t vendor, uint32_t device, gpu_metrics& metrics)
+void extract_perf_stats(CFDictionaryRef stats, MacOSPerfStatsMap& out)
 {
-    // MangoHud treats negative values as unavailable and omits those rows.
-    // Do not turn missing driver keys into zero-valued hardware telemetry.
-    metrics.load = -1;
-    metrics.temp = -1;
-    metrics.sys_vram_used = -1.0f;
-    metrics.memoryTotal = -1.0f;
-    metrics.CoreClock = -1;
-    metrics.MemClock = -1;
-    metrics.powerUsage = -1.0f;
+    for (const char* key : kTrackedPerfStatKeys) {
+        double v = 0.0;
+        if (number(stats, key, v))
+            out.emplace(key, v);
+    }
+}
+
+void collect_matching_services(
+    const char* service_class,
+    uint32_t target_vendor,
+    uint32_t target_device,
+    bool read_stats_values,
+    std::unordered_set<uint64_t>& seen_entry_ids,
+    std::vector<MacOSIOAccelCandidate>& candidates
+)
+{
     io_object_t iterator = 0;
-    auto matching = IOServiceMatching("IOAccelerator");
+    auto matching = IOServiceMatching(service_class);
     if (!matching || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) != KERN_SUCCESS)
-        return false;
+        return;
     io_object_guard iter_guard;
     iter_guard.value = iterator;
 
-    bool matched = false;
     io_object_t service = 0;
     while ((service = IOIteratorNext(iterator)) != 0) {
         io_object_guard service_guard;
         service_guard.value = service;
-        uint32_t service_vendor = 0, service_device = 0;
+
+        uint64_t entry_id = 0;
+        if (IORegistryEntryGetRegistryEntryID(service, &entry_id) == KERN_SUCCESS) {
+            if (!seen_entry_ids.insert(entry_id).second)
+                continue;
+        }
+
+        uint32_t service_vendor = 0;
+        uint32_t service_device = 0;
         if (!pci_id(service, "vendor-id", service_vendor) ||
-            !pci_id(service, "device-id", service_device) ||
-            service_vendor != vendor || service_device != device)
+            !pci_id(service, "device-id", service_device))
             continue;
+
+        MacOSIOAccelCandidate candidate;
+        candidate.registry_entry_id = entry_id;
+        io_name_t class_name = {};
+        if (IOObjectGetClass(service, class_name) == KERN_SUCCESS)
+            candidate.io_class = class_name;
+        candidate.is_nvaccel = IOObjectConformsTo(service, "NVAccel") != 0 ||
+                               candidate.io_class == "NVAccel";
+        candidate.vendor_id = service_vendor;
+        candidate.device_id = service_device;
 
         auto stats_ref = property(service, "PerformanceStatistics");
-        if (!stats_ref)
-            continue;
-        std::unique_ptr<const void, decltype(&CFRelease)> stats_owner(stats_ref, CFRelease);
-        if (CFGetTypeID(stats_ref) != CFDictionaryGetTypeID())
-            continue;
-        auto stats = static_cast<CFDictionaryRef>(stats_ref);
-        double v = 0;
-        if (number(stats, "Device Utilization %", v))
-            metrics.load = static_cast<int>(v);
-        else if (number(stats, "GPU Activity(%)", v))
-            metrics.load = static_cast<int>(v);
-        if (number(stats, "Temperature(C)", v))
-            metrics.temp = static_cast<int>(v);
-        if (number(stats, "Core Clock(MHz)", v))
-            metrics.CoreClock = static_cast<int>(v);
-        if (number(stats, "Memory Clock(MHz)", v))
-            metrics.MemClock = static_cast<int>(v);
-        if (number(stats, "Total Power(W)", v))
-            metrics.powerUsage = static_cast<float>(v);
+        if (stats_ref) {
+            std::unique_ptr<const void, decltype(&CFRelease)> stats_owner(stats_ref, CFRelease);
+            if (CFGetTypeID(stats_ref) == CFDictionaryGetTypeID()) {
+                candidate.has_performance_stats = true;
+                if (read_stats_values &&
+                    service_vendor == target_vendor &&
+                    service_device == target_device) {
+                    extract_perf_stats(static_cast<CFDictionaryRef>(stats_ref), candidate.stats);
+                }
+            }
+        }
 
-        double used = 0, free = 0, total = 0;
-        const bool have_used = number(stats, "vramUsedBytes", used) ||
-                               number(stats, "inUseVidMemoryBytes", used);
-        const bool have_free = number(stats, "vramFreeBytes", free);
-        const bool have_total = number(stats, "vramSizeBytes", total) ||
-                                number(stats, "vramTotalBytes", total);
-        if (have_used)
-            metrics.sys_vram_used = static_cast<float>(std::max(0.0, used) / (1024.0 * 1024.0 * 1024.0));
-        if (have_total)
-            metrics.memoryTotal = static_cast<float>(std::max(0.0, total) / (1024.0 * 1024.0 * 1024.0));
-        else if (have_used && have_free)
-            metrics.memoryTotal = static_cast<float>(std::max(0.0, used + free) / (1024.0 * 1024.0 * 1024.0));
-        // PCI IDs identify a model, not an individual board. If a host has
-        // multiple identical adapters, this registry interface cannot
-        // disambiguate them; the first matching service is the best available
-        // association until Vulkan exposes a stable registry-path mapping.
-        matched = true;
-        break;
+        candidates.push_back(std::move(candidate));
     }
-    return matched;
+}
+
+std::vector<MacOSIOAccelCandidate> enumerate_ioaccel_candidates(
+    uint32_t target_vendor,
+    uint32_t target_device,
+    bool read_stats_values
+)
+{
+    std::vector<MacOSIOAccelCandidate> candidates;
+    std::unordered_set<uint64_t> seen_entry_ids;
+    collect_matching_services("IOAccelerator", target_vendor, target_device,
+                              read_stats_values, seen_entry_ids, candidates);
+    if (target_vendor == kMacOSPciVendorNVIDIA) {
+        collect_matching_services("NVAccel", target_vendor, target_device,
+                                  read_stats_values, seen_entry_ids, candidates);
+    }
+    return candidates;
+}
+
+bool copy_metrics_for(uint32_t vendor, uint32_t device, gpu_metrics& metrics)
+{
+    const auto candidates = enumerate_ioaccel_candidates(vendor, device, /*read_stats_values=*/true);
+    // PCI IDs identify a model, not an individual board. Strict (vendor, device)
+    // matching prevents cross-card mixups on dual-GPU (AMD + NVIDIA) hosts.
+    return macos_gpu_copy_metrics_from_candidates(candidates, vendor, device, metrics);
 }
 
 } // namespace
@@ -166,35 +210,19 @@ void macos_gpu_select_device(uint32_t vendor_id, uint32_t device_id)
     std::lock_guard<std::mutex> lock(gpus->mutex);
     gpus->available_gpus.clear();
 
-    io_object_t iterator = 0;
-    auto matching = IOServiceMatching("IOAccelerator");
-    if (!matching || IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) != KERN_SUCCESS)
+    const auto candidates =
+        enumerate_ioaccel_candidates(vendor_id, device_id, /*read_stats_values=*/false);
+    const auto* matched =
+        select_macos_ioaccel_candidate(candidates, vendor_id, device_id, /*require_stats=*/false);
+    if (!matched)
         return;
-    io_object_guard iter_guard;
-    iter_guard.value = iterator;
-    io_object_t service = 0;
-    while ((service = IOIteratorNext(iterator)) != 0) {
-        io_object_guard service_guard;
-        service_guard.value = service;
-        uint32_t v = 0, d = 0;
-        if (pci_id(service, "vendor-id", v) && pci_id(service, "device-id", d) &&
-            v == vendor_id && d == device_id) {
-            auto gpu = std::make_shared<GPU>("IOAccelerator", vendor_id, device_id,
-                                             "", "macOS");
-            gpu->is_active = true;
-            gpu->metrics.load = -1;
-            gpu->metrics.temp = -1;
-            gpu->metrics.junction_temp = -1;
-            gpu->metrics.memory_temp = -1;
-            gpu->metrics.sys_vram_used = -1;
-            gpu->metrics.memoryTotal = -1;
-            gpu->metrics.MemClock = -1;
-            gpu->metrics.CoreClock = -1;
-            gpu->metrics.powerUsage = -1;
-            gpus->available_gpus.push_back(std::move(gpu));
-            break;
-        }
-    }
+
+    const std::string driver_name = is_macos_nvaccel_candidate(*matched) ? "NVAccel" : "macOS";
+    auto gpu = std::make_shared<GPU>("IOAccelerator", vendor_id, device_id,
+                                     "", driver_name);
+    gpu->is_active = true;
+    reset_macos_gpu_metrics(gpu->metrics);
+    gpus->available_gpus.push_back(std::move(gpu));
 }
 
 GPUS::GPUS(const overlay_params*) {}

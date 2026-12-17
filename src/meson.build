@@ -76,6 +76,7 @@ if is_macos
     'macos_cpu_mem.cpp',
     'macos_file_utils.cpp',
     'macos_gpu_ioaccel.cpp',
+    'macos_gpu_telemetry.cpp',
     'macos_iostats.cpp',
     'macos_keybinds.mm',
     'macos_notify.cpp',

@@ -383,6 +383,18 @@ if get_option('tests').enabled()
 
 endif
 
+if is_macos and not get_option('tests').disabled()
+  macos_gpu_telemetry_test = executable(
+    'test_macos_gpu_telemetry',
+    files(
+      'tests/test_macos_gpu_telemetry.cpp',
+      'src/macos_gpu_telemetry.cpp',
+    ),
+    include_directories : [include_directories('src')],
+  )
+  test('macos gpu telemetry', macos_gpu_telemetry_test)
+endif
+
 # install helper scripts
 if get_option('mangoplot').enabled()
   subdir('bin')
